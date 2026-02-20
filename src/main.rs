@@ -1,5 +1,8 @@
 //! NEAR Wallet - GPUI Edition with RPC integration and Key Generation
 mod rpc;
+mod keychain;
+
+use keychain::{save_private_key, load_private_key};
 
 use gpui::{
     prelude::*,
@@ -281,7 +284,7 @@ struct WalletApp {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Screen { Welcome, Create, Import, Dashboard, Send, History }
+enum Screen { Welcome, Create, Import, Unlock, Dashboard, Send, History }
 
 impl WalletApp {
     fn new(cx: &mut Context<Self>) -> Self {
@@ -367,6 +370,59 @@ impl WalletApp {
         cx.notify();
     }
     
+    fn try_unlock(&mut self, cx: &mut Context<Self>) {
+        let account = self.account_input.read(cx).text();
+        
+        if account.is_empty() {
+            self.error = Some("Account ID is required".to_string());
+            cx.notify();
+            return;
+        }
+        
+        // Try to load from Keychain
+        match load_private_key(&account) {
+            Ok(Some(private_key)) => {
+                // Found key in Keychain
+                match KeyPair::from_private_key(&private_key) {
+                    Some(kp) => {
+                        self.keypair = Some(kp);
+                        self.account_id = account;
+                        self.error = None;
+                        self.success = Some("Wallet unlocked from Keychain!".to_string());
+                        self.fetch_balance(cx);
+                        self.fetch_transactions(cx);
+                        self.screen = Screen::Dashboard;
+                        cx.notify();
+                    }
+                    None => {
+                        self.error = Some("Invalid key in Keychain".to_string());
+                        cx.notify();
+                    }
+                }
+            }
+            Ok(None) => {
+                self.error = Some("No wallet found for this account".to_string());
+                cx.notify();
+            }
+            Err(e) => {
+                self.error = Some(format!("Failed to access Keychain: {}", e));
+                cx.notify();
+            }
+        }
+    }
+    
+    fn lock_wallet(&mut self, cx: &mut Context<Self>) {
+        // Clear from memory but keep in Keychain
+        self.keypair = None;
+        self.account_id = String::new();
+        self.balance = "0.00 NEAR".to_string();
+        self.transactions.clear();
+        self.error = None;
+        self.success = None;
+        self.screen = Screen::Welcome;
+        cx.notify();
+    }
+    
     fn validate_and_import(&mut self, cx: &mut Context<Self>) {
         let key = self.key_input.read(cx).text();
         let account = self.account_input.read(cx).text();
@@ -387,18 +443,27 @@ impl WalletApp {
             return;
         }
         
-        // Parse and store keypair
-        match KeyPair::from_private_key(&key) {
-            Some(kp) => self.keypair = Some(kp),
+        // Parse keypair
+        let keypair = match KeyPair::from_private_key(&key) {
+            Some(kp) => kp,
             None => {
                 self.error = Some("Invalid private key format".to_string());
                 cx.notify();
                 return;
             }
+        };
+        
+        // Save to macOS Keychain
+        if let Err(e) = save_private_key(&account, &keypair.private_key) {
+            self.error = Some(format!("Failed to save to Keychain: {}", e));
+            cx.notify();
+            return;
         }
         
+        self.keypair = Some(keypair);
         self.account_id = account;
         self.error = None;
+        self.success = Some("Wallet imported and saved to Keychain!".to_string());
         self.fetch_balance(cx);
         self.fetch_transactions(cx);
         self.screen = Screen::Dashboard;
@@ -421,9 +486,18 @@ impl WalletApp {
         
         // Generate a new keypair
         self.generate_keypair(cx);
+        let private_key = self.keypair.as_ref().unwrap().private_key.clone();
+        
+        // Save to macOS Keychain
+        if let Err(e) = save_private_key(&account, &private_key) {
+            self.error = Some(format!("Failed to save to Keychain: {}", e));
+            cx.notify();
+            return;
+        }
+        
         self.account_id = account;
         self.error = None;
-        self.success = Some("Account created locally!".to_string());
+        self.success = Some("Wallet created and saved to Keychain!".to_string());
         self.screen = Screen::Dashboard;
         self.fetch_balance(cx);
         self.fetch_transactions(cx);
@@ -482,7 +556,8 @@ impl Render for WalletApp {
                         .child(div().text_sm().text_color(muted).mt_2().child("A modern wallet for NEAR Protocol")))
                     .child(div().flex().flex_col().items_center().gap_3().pt_8()
                         .child(div().id("create").w(px(200.0)).h(px(44.0)).flex().items_center().justify_center().rounded_md().bg(accent).text_color(bg).font_weight(gpui::FontWeight::SEMIBOLD).cursor_pointer().child("Create New Wallet").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.error = None; this.success = None; this.screen = Screen::Create; cx.notify(); })))
-                        .child(div().id("import").w(px(200.0)).h(px(44.0)).flex().items_center().justify_center().rounded_md().bg(border).text_color(text).cursor_pointer().child("Import Wallet").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.error = None; this.success = None; this.screen = Screen::Import; cx.notify(); }))))
+                        .child(div().id("import").w(px(200.0)).h(px(44.0)).flex().items_center().justify_center().rounded_md().bg(border).text_color(text).cursor_pointer().child("Import Wallet").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.error = None; this.success = None; this.screen = Screen::Import; cx.notify(); })))
+                        .child(div().id("unlock").w(px(200.0)).h(px(44.0)).flex().items_center().justify_center().rounded_md().bg(green).text_color(bg).cursor_pointer().child("Unlock Wallet").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.error = None; this.success = None; this.screen = Screen::Unlock; cx.notify(); }))))
                     .child(div().flex().flex_1().items_end().justify_center().pb_4().child(div().text_xs().text_color(muted).child("Built with GPUI"))).into_any_element(),
 
                 Screen::Create => {
@@ -524,6 +599,24 @@ impl Render for WalletApp {
                             .child(div().px_4().py_2().rounded_md().bg(accent).text_color(bg).font_weight(gpui::FontWeight::SEMIBOLD).text_sm().cursor_pointer().child("Import").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.validate_and_import(cx); })))).into_any_element()
                 }
 
+                Screen::Unlock => {
+                    let account_text = self.account_input.read(cx).text();
+                    
+                    div().flex().flex_col().size_full()
+                        .child(div().flex().items_center().gap_2().pb_4().border_b_1().border_color(border)
+                            .child(div().px_3().py_1().rounded_md().bg(border).text_color(text).text_sm().cursor_pointer().child("← Back").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.screen = Screen::Welcome; cx.notify(); })))
+                            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).ml_2().child("Unlock Wallet")))
+                        .child(div().flex().flex_col().gap_3().pt_6()
+                            .child(div().text_sm().text_color(muted).child("Enter your account ID to unlock from macOS Keychain:"))
+                            .child(self.account_input.clone())
+                            .child(div().text_xs().text_color(if account_text.is_empty() { muted } else { green }).child(if account_text.is_empty() { "Required field" } else { "✓ Enter your account ID" }))
+                            .when_some(self.error.clone(), |el, e| el.child(div().text_sm().text_color(red).child(e)))
+                            .when_some(self.success.clone(), |el, s| el.child(div().text_sm().text_color(green).child(s))))
+                        .child(div().flex().flex_1().items_end().justify_end().gap_3()
+                            .child(div().px_4().py_2().rounded_md().bg(border).text_color(text).text_sm().cursor_pointer().child("Cancel").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.screen = Screen::Welcome; cx.notify(); })))
+                            .child(div().px_4().py_2().rounded_md().bg(green).text_color(bg).font_weight(gpui::FontWeight::SEMIBOLD).text_sm().cursor_pointer().child("Unlock").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.try_unlock(cx); })))).into_any_element()
+                }
+
                 Screen::Dashboard => {
                     let acc = if self.account_id.is_empty() { "wallet.testnet".to_string() } else { self.account_id.clone() };
                     let balance_str = SharedString::from(if self.loading { "Loading...".to_string() } else { self.balance.clone() });
@@ -531,7 +624,7 @@ impl Render for WalletApp {
                     div().flex().flex_col().size_full()
                         .child(div().flex().justify_between().items_center().pb_4().border_b_1().border_color(border)
                             .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).text_color(accent).child("NEAR Wallet"))
-                            .child(div().px_3().py_1().rounded_md().bg(red).text_color(bg).text_sm().cursor_pointer().child("Lock").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { *this = Self::new(cx); cx.notify(); }))))
+                            .child(div().px_3().py_1().rounded_md().bg(red).text_color(bg).text_sm().cursor_pointer().child("Lock").on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| { this.lock_wallet(cx); }))))
                         .child(div().flex().flex_col().items_center().pt_8().pb_6()
                             .child(div().text_sm().text_color(muted).child("Balance"))
                             .child(div().text_3xl().font_weight(gpui::FontWeight::BOLD).text_color(green).mt_1().child(balance_str))
