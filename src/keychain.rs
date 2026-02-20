@@ -82,3 +82,61 @@ pub fn delete_private_key(account_id: &str) -> Result<()> {
 pub fn delete_private_key(_account_id: &str) -> Result<()> {
     Ok(())
 }
+
+// ============================================================================
+// TESTS
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn test_keychain_save_load_delete() {
+        let test_account = "test.near-wallet-gui.unit-test";
+        let test_key = "ed25519:5L8J9fZzXPQFH5tHhA4mJL7VfVwXz3gT8vRqK6sNwYpD";
+        
+        // Clean up any existing test data
+        let _ = delete_private_key(test_account);
+        
+        // Test save
+        let save_result = save_private_key(test_account, test_key);
+        assert!(save_result.is_ok(), "Failed to save: {:?}", save_result.err());
+        
+        // Test load
+        let load_result = load_private_key(test_account);
+        assert!(load_result.is_ok(), "Failed to load: {:?}", load_result.err());
+        assert_eq!(load_result.unwrap(), Some(test_key.to_string()));
+        
+        // Test delete
+        let delete_result = delete_private_key(test_account);
+        assert!(delete_result.is_ok(), "Failed to delete: {:?}", delete_result.err());
+        
+        // Verify deleted
+        let load_after = load_private_key(test_account);
+        assert!(load_after.is_ok());
+        assert_eq!(load_after.unwrap(), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn test_keychain_load_nonexistent() {
+        let fake_account = "nonexistent.fake-account-xyz-12345";
+        
+        // Should return None for non-existent key
+        let result = load_private_key(fake_account);
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap(), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn test_keychain_delete_nonexistent() {
+        let fake_account = "nonexistent.fake-account-xyz-67890";
+        
+        // Deleting non-existent should succeed (no-op)
+        let result = delete_private_key(fake_account);
+        assert!(result.is_ok());
+    }
+}
