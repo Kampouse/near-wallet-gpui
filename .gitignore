@@ -1,0 +1,15 @@
+# Build
+/target/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Keep Cargo.lock for reproducible builds (it's an app, not a library)

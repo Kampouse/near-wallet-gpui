@@ -1,0 +1,24 @@
+[package]
+name = "near-wallet-gui"
+version = "0.1.0"
+edition = "2021"
+description = "A native NEAR wallet built with GPUI"
+license = "MIT"
+
+[[bin]]
+name = "near-wallet"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { package = "gpui-ce", version = "0.3" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+reqwest = { version = "0.12", features = ["json"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+bs58 = "0.5"
+rand = "0.9"
+anyhow = "1.0"
+
+[dev-dependencies]
+gpui = { package = "gpui-ce", version = "0.3", features = ["test-support"] }
